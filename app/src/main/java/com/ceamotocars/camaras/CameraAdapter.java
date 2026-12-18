@@ -21,6 +21,7 @@ import java.util.List;
 
 /**
  * Pinta cada camara en la cuadricula y reproduce su video en vivo.
+ * Si una camara falla al conectar, se reintenta sola (sin tener que salir y volver).
  */
 public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
 
@@ -45,15 +46,27 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
     @Override
     public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View v = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_camera, parent, false);
-        Holder h = new Holder(v);
+        final Holder h = new Holder(v);
         h.player = new MediaPlayer(libVLC);
         players.add(h.player);
+
+        // Si la camara falla o se corta, reintentamos sola a los 2 segundos.
+        h.player.setEventListener(event -> {
+            if (event.type == MediaPlayer.Event.EncounteredError
+                    || event.type == MediaPlayer.Event.EndReached) {
+                h.videoLayout.postDelayed(() -> {
+                    if (h.active) playMedia(h);
+                }, 2000);
+            }
+        });
         return h;
     }
 
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         Camera cam = cameras.get(position);
+        holder.url = cam.url;
+        holder.active = true;
         holder.name.setText(cam.name);
 
         try {
@@ -61,18 +74,7 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         } catch (Exception ignored) {
         }
         holder.player.attachViews(holder.videoLayout, null, false, false);
-
-        try {
-            Media media = new Media(libVLC, Uri.parse(cam.url));
-            media.setHWDecoderEnabled(true, false);
-            media.addOption(":network-caching=400");
-            media.addOption(":live-caching=400");
-            media.addOption(":rtsp-tcp");
-            holder.player.setMedia(media);
-            media.release();
-            holder.player.play();
-        } catch (Exception ignored) {
-        }
+        playMedia(holder);
 
         holder.itemView.setOnClickListener(view -> {
             Intent i = new Intent(context, FullscreenActivity.class);
@@ -87,8 +89,24 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         });
     }
 
+    private void playMedia(Holder h) {
+        if (h.url == null) return;
+        try {
+            Media media = new Media(libVLC, Uri.parse(h.url));
+            media.setHWDecoderEnabled(true, false);
+            media.addOption(":network-caching=400");
+            media.addOption(":live-caching=400");
+            media.addOption(":rtsp-tcp");
+            h.player.setMedia(media);
+            media.release();
+            h.player.play();
+        } catch (Exception ignored) {
+        }
+    }
+
     @Override
     public void onViewRecycled(@NonNull Holder holder) {
+        holder.active = false;
         try {
             holder.player.stop();
             holder.player.detachViews();
@@ -101,7 +119,6 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         return cameras.size();
     }
 
-    /** Liberar todo al cerrar la pantalla. */
     public void releaseAll() {
         for (MediaPlayer p : players) {
             try {
@@ -118,6 +135,8 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         VLCVideoLayout videoLayout;
         TextView name;
         MediaPlayer player;
+        String url;
+        boolean active;
 
         Holder(@NonNull View itemView) {
             super(itemView);

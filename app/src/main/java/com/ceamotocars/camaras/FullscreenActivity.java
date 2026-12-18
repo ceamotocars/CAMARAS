@@ -28,6 +28,8 @@ public class FullscreenActivity extends AppCompatActivity {
     private Button qualityButton;
     private Button miniButton;
     private String currentUrl;
+    private boolean started;
+    private int retries;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,9 +51,12 @@ public class FullscreenActivity extends AppCompatActivity {
         libVLC = new LibVLC(this, options);
         player = new MediaPlayer(libVLC);
         player.attachViews(videoLayout, null, false, false);
+        player.setEventListener(event -> {
+            if (event.type == MediaPlayer.Event.Playing) started = true;
+        });
 
         updateQualityLabel();
-        playUrl(currentUrl);
+        startStream(currentUrl);
 
         qualityButton.setOnClickListener(v -> {
             String other = toggleQuality(currentUrl);
@@ -61,10 +66,28 @@ public class FullscreenActivity extends AppCompatActivity {
             }
             currentUrl = other;
             updateQualityLabel();
-            playUrl(currentUrl);
+            startStream(currentUrl);
         });
 
         miniButton.setOnClickListener(v -> enterMini());
+    }
+
+    /** Arranca el stream y vigila que SI enganche (reintenta solo si no arranco). */
+    private void startStream(String url) {
+        started = false;
+        retries = 0;
+        playUrl(url);
+        scheduleWatchdog();
+    }
+
+    private void scheduleWatchdog() {
+        videoLayout.postDelayed(() -> {
+            if (!started && retries < 3) {
+                retries++;
+                playUrl(currentUrl);
+                scheduleWatchdog();
+            }
+        }, 7000);
     }
 
     private void playUrl(String url) {

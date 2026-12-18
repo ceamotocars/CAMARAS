@@ -49,6 +49,10 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         final Holder h = new Holder(v);
         h.player = new MediaPlayer(libVLC);
         players.add(h.player);
+        // Marcamos cuando SI arranca, para no reintentar un video que ya va bien.
+        h.player.setEventListener(event -> {
+            if (event.type == MediaPlayer.Event.Playing) h.started = true;
+        });
         return h;
     }
 
@@ -57,6 +61,8 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         Camera cam = cameras.get(position);
         holder.url = cam.url;
         holder.active = true;
+        holder.started = false;
+        holder.retries = 0;
         holder.name.setText(cam.name);
 
         try {
@@ -65,6 +71,7 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         }
         holder.player.attachViews(holder.videoLayout, null, false, false);
         playMedia(holder);
+        scheduleWatchdog(holder);
 
         holder.itemView.setOnClickListener(view -> {
             Intent i = new Intent(context, FullscreenActivity.class);
@@ -77,6 +84,17 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
             if (longPressListener != null) longPressListener.onLongPress(holder.getBindingAdapterPosition());
             return true;
         });
+    }
+
+    /** Si a los 7s la camara NO arranco, reintenta (hasta 3 veces). No toca un video que ya va. */
+    private void scheduleWatchdog(Holder h) {
+        h.videoLayout.postDelayed(() -> {
+            if (h.active && !h.started && h.retries < 3) {
+                h.retries++;
+                playMedia(h);
+                scheduleWatchdog(h);
+            }
+        }, 7000);
     }
 
     private void playMedia(Holder h) {
@@ -127,6 +145,8 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         MediaPlayer player;
         String url;
         boolean active;
+        boolean started;
+        int retries;
 
         Holder(@NonNull View itemView) {
             super(itemView);

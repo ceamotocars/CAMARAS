@@ -54,14 +54,32 @@ public class MainActivity extends AppCompatActivity {
 
         recycler = findViewById(R.id.recycler);
         recycler.setLayoutManager(new GridLayoutManager(this, 2));
-        adapter = new CameraAdapter(this, libVLC, cameras, this::showEditDialog);
-        recycler.setAdapter(adapter);
 
         FloatingActionButton fab = findViewById(R.id.fabAdd);
         fab.setOnClickListener(v -> showMenu());
 
         // Al abrir, si la IP guardada no responde, buscamos la camara sola.
         autoHealOnStart();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Cada vez que volvemos a esta pantalla, reconectamos las camaras (asi no se queda negra).
+        buildGrid();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // Al salir de esta pantalla, soltamos las camaras para liberar datos.
+        if (adapter != null) adapter.releaseAll();
+    }
+
+    private void buildGrid() {
+        if (adapter != null) adapter.releaseAll();
+        adapter = new CameraAdapter(this, libVLC, cameras, this::showEditDialog);
+        recycler.setAdapter(adapter);
     }
 
     // ---------- Menu del boton + ----------
@@ -145,9 +163,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void reload() {
-        adapter.releaseAll();
-        adapter = new CameraAdapter(this, libVLC, cameras, this::showEditDialog);
-        recycler.setAdapter(adapter);
+        buildGrid();
     }
 
     // ---------- Buscar la camara en el WiFi ----------

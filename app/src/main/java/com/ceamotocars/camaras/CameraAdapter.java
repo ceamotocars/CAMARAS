@@ -49,16 +49,6 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         final Holder h = new Holder(v);
         h.player = new MediaPlayer(libVLC);
         players.add(h.player);
-
-        // Si la camara falla o se corta, reintentamos sola a los 2 segundos.
-        h.player.setEventListener(event -> {
-            if (event.type == MediaPlayer.Event.EncounteredError
-                    || event.type == MediaPlayer.Event.EndReached) {
-                h.videoLayout.postDelayed(() -> {
-                    if (h.active) playMedia(h);
-                }, 2000);
-            }
-        });
         return h;
     }
 

@@ -50,14 +50,6 @@ public class FullscreenActivity extends AppCompatActivity {
         player = new MediaPlayer(libVLC);
         player.attachViews(videoLayout, null, false, false);
 
-        // Si falla o se corta, reintenta sola.
-        player.setEventListener(event -> {
-            if (event.type == MediaPlayer.Event.EncounteredError
-                    || event.type == MediaPlayer.Event.EndReached) {
-                videoLayout.postDelayed(() -> playUrl(currentUrl), 2000);
-            }
-        });
-
         updateQualityLabel();
         playUrl(currentUrl);
 

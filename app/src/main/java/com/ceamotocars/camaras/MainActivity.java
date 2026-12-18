@@ -4,6 +4,7 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -14,8 +15,19 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton;
 
 import org.videolan.libvlc.LibVLC;
 
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.Socket;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -31,9 +43,12 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         ArrayList<String> options = new ArrayList<>();
-        options.add("--no-drop-late-frames");
-        options.add("--no-skip-frames");
+        // Ajustes para que vaya en tiempo real (menos retraso).
         options.add("--rtsp-tcp");
+        options.add("--network-caching=150");
+        options.add("--live-caching=150");
+        options.add("--clock-jitter=0");
+        options.add("--clock-synchro=0");
         libVLC = new LibVLC(this, options);
 
         store = new CameraStore(this);
@@ -45,8 +60,29 @@ public class MainActivity extends AppCompatActivity {
         recycler.setAdapter(adapter);
 
         FloatingActionButton fab = findViewById(R.id.fabAdd);
-        fab.setOnClickListener(v -> showAddDialog());
+        fab.setOnClickListener(v -> showMenu());
+
+        // Al abrir, si la IP guardada no responde, buscamos la camara sola.
+        autoHealOnStart();
     }
+
+    // ---------- Menu del boton + ----------
+
+    private void showMenu() {
+        String[] items = {
+                "\uD83D\uDD0D  Buscar / Arreglar IP de la camara",
+                "\u2795  Agregar camara o lente"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Que quieres hacer?")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) startScan(true);
+                    else showAddDialog();
+                })
+                .show();
+    }
+
+    // ---------- Agregar / editar / borrar ----------
 
     private void showAddDialog() {
         buildCameraDialog("Agregar camara", "", "", (name, url) -> {
@@ -84,7 +120,7 @@ public class MainActivity extends AppCompatActivity {
         box.addView(nameInput);
 
         final EditText urlInput = new EditText(this);
-        urlInput.setHint("rtsp://192.168.101.2:554/live/ch00_0");
+        urlInput.setHint("rtsp://192.168.101.10:554/live/ch00_0");
         urlInput.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
         urlInput.setText(urlValue);
         box.addView(urlInput);
@@ -111,10 +147,161 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void reload() {
-        // Reconstruimos el adapter para reiniciar limpio los reproductores.
         adapter.releaseAll();
         adapter = new CameraAdapter(this, libVLC, cameras, this::showEditDialog);
         recycler.setAdapter(adapter);
+    }
+
+    // ---------- Buscar la camara en el WiFi ----------
+
+    private void autoHealOnStart() {
+        if (cameras.isEmpty()) return;
+        final String host = hostOf(cameras.get(0).url);
+        if (host == null) return;
+        new Thread(() -> {
+            if (!isPortOpen(host, portOf(cameras.get(0).url), 600)) {
+                // La IP guardada no responde: buscamos.
+                runOnUiThread(() -> startScan(false));
+            }
+        }).start();
+    }
+
+    private void startScan(boolean showToasts) {
+        if (showToasts) Toast.makeText(this, "Buscando la camara en el WiFi...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String prefix = getSubnetPrefix();
+            List<String> found = prefix == null ? new ArrayList<>() : scanForCameras(prefix);
+            runOnUiThread(() -> {
+                if (found.isEmpty()) {
+                    if (showToasts) Toast.makeText(this,
+                            "No encontre la camara. Revisa que estes en el mismo WiFi.",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String newIp = found.get(0);
+                boolean changed = false;
+                for (Camera c : cameras) {
+                    String h = hostOf(c.url);
+                    if (h != null && !h.equals(newIp)) {
+                        c.url = replaceHost(c.url, newIp);
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    store.save(cameras);
+                    reload();
+                    Toast.makeText(this, "Camara encontrada en " + newIp, Toast.LENGTH_SHORT).show();
+                } else if (showToasts) {
+                    Toast.makeText(this, "La camara ya esta bien (" + newIp + ")", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }).start();
+    }
+
+    /** Busca en toda la red local los aparatos con el puerto 554 abierto (las camaras). */
+    private List<String> scanForCameras(String prefix) {
+        final List<String> hosts = Collections.synchronizedList(new ArrayList<>());
+        ExecutorService pool = Executors.newFixedThreadPool(50);
+        List<Future<?>> tasks = new ArrayList<>();
+        for (int i = 1; i <= 254; i++) {
+            final String host = prefix + i;
+            tasks.add(pool.submit(() -> {
+                if (isPortOpen(host, 554, 300)) hosts.add(host);
+            }));
+        }
+        pool.shutdown();
+        try {
+            pool.awaitTermination(15, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        return hosts;
+    }
+
+    private boolean isPortOpen(String host, int port, int timeoutMs) {
+        Socket s = new Socket();
+        try {
+            s.connect(new InetSocketAddress(host, port), timeoutMs);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            try {
+                s.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Saca el prefijo de red del telefono, ej: "192.168.101." */
+    private String getSubnetPrefix() {
+        try {
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces.hasMoreElements()) {
+                NetworkInterface ni = ifaces.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress a = addrs.nextElement();
+                    if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
+                        String ip = a.getHostAddress();
+                        if (ip != null && ip.startsWith("192.168.")
+                                || (ip != null && ip.startsWith("10."))
+                                || (ip != null && ip.startsWith("172."))) {
+                            int dot = ip.lastIndexOf('.');
+                            if (dot > 0) return ip.substring(0, dot + 1);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    // ---------- Helpers de URL ----------
+
+    static String hostOf(String url) {
+        try {
+            int s = url.indexOf("://");
+            if (s < 0) return null;
+            s += 3;
+            int at = url.indexOf('@', s);
+            int start = at >= 0 ? at + 1 : s;
+            int end = start;
+            while (end < url.length() && url.charAt(end) != ':' && url.charAt(end) != '/') end++;
+            return url.substring(start, end);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static int portOf(String url) {
+        try {
+            String host = hostOf(url);
+            int hi = url.indexOf(host) + host.length();
+            if (hi < url.length() && url.charAt(hi) == ':') {
+                int end = hi + 1;
+                while (end < url.length() && Character.isDigit(url.charAt(end))) end++;
+                return Integer.parseInt(url.substring(hi + 1, end));
+            }
+        } catch (Exception ignored) {
+        }
+        return 554;
+    }
+
+    static String replaceHost(String url, String newHost) {
+        try {
+            int s = url.indexOf("://");
+            if (s < 0) return url;
+            s += 3;
+            int at = url.indexOf('@', s);
+            int start = at >= 0 ? at + 1 : s;
+            int end = start;
+            while (end < url.length() && url.charAt(end) != ':' && url.charAt(end) != '/') end++;
+            return url.substring(0, start) + newHost + url.substring(end);
+        } catch (Exception e) {
+            return url;
+        }
     }
 
     @Override

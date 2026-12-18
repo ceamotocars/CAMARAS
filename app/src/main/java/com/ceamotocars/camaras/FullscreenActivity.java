@@ -37,7 +37,8 @@ public class FullscreenActivity extends AppCompatActivity {
         if (url != null) {
             Media media = new Media(libVLC, Uri.parse(url));
             media.setHWDecoderEnabled(true, false);
-            media.addOption(":network-caching=200");
+            media.addOption(":network-caching=150");
+            media.addOption(":live-caching=150");
             media.addOption(":rtsp-tcp");
             player.setMedia(media);
             media.release();

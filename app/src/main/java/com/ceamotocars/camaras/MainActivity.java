@@ -169,8 +169,8 @@ public class MainActivity extends AppCompatActivity {
     private void startScan(boolean showToasts) {
         if (showToasts) Toast.makeText(this, "Buscando la camara en el WiFi...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
-            String prefix = getSubnetPrefix();
-            List<String> found = prefix == null ? new ArrayList<>() : scanForCameras(prefix);
+            List<String> prefixes = getCandidatePrefixes();
+            List<String> found = scanForCameras(prefixes);
             runOnUiThread(() -> {
                 if (found.isEmpty()) {
                     if (showToasts) Toast.makeText(this,
@@ -198,20 +198,28 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    /** Busca en toda la red local los aparatos con el puerto 554 abierto (las camaras). */
-    private List<String> scanForCameras(String prefix) {
+    /** Busca en las redes locales los aparatos con el puerto 554 abierto (las camaras).
+     *  Prueba primero la red de la camara guardada, luego las demas. */
+    private List<String> scanForCameras(List<String> prefixes) {
+        for (String prefix : prefixes) {
+            List<String> hosts = scanPrefix(prefix);
+            if (!hosts.isEmpty()) return hosts;
+        }
+        return new ArrayList<>();
+    }
+
+    private List<String> scanPrefix(String prefix) {
         final List<String> hosts = Collections.synchronizedList(new ArrayList<>());
-        ExecutorService pool = Executors.newFixedThreadPool(50);
-        List<Future<?>> tasks = new ArrayList<>();
+        ExecutorService pool = Executors.newFixedThreadPool(60);
         for (int i = 1; i <= 254; i++) {
             final String host = prefix + i;
-            tasks.add(pool.submit(() -> {
-                if (isPortOpen(host, 554, 300)) hosts.add(host);
-            }));
+            pool.submit(() -> {
+                if (isPortOpen(host, 554, 400)) hosts.add(host);
+            });
         }
         pool.shutdown();
         try {
-            pool.awaitTermination(15, TimeUnit.SECONDS);
+            pool.awaitTermination(20, TimeUnit.SECONDS);
         } catch (InterruptedException ignored) {
         }
         return hosts;
@@ -232,8 +240,21 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** Saca el prefijo de red del telefono, ej: "192.168.101." */
-    private String getSubnetPrefix() {
+    /** Lista de redes a revisar, en orden: primero la red de la camara guardada,
+     *  luego las redes WiFi (192.168.x) y por ultimo otras privadas. */
+    private List<String> getCandidatePrefixes() {
+        java.util.LinkedHashSet<String> prefixes = new java.util.LinkedHashSet<>();
+
+        // 1. La red de la camara que ya tenemos guardada (la mas probable).
+        if (!cameras.isEmpty()) {
+            String h = hostOf(cameras.get(0).url);
+            String p = prefixOf(h);
+            if (p != null) prefixes.add(p);
+        }
+
+        // 2. Las redes del telefono. WiFi (192.168.x) va de primero.
+        List<String> wifi = new ArrayList<>();
+        List<String> otras = new ArrayList<>();
         try {
             Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
             while (ifaces.hasMoreElements()) {
@@ -243,19 +264,26 @@ public class MainActivity extends AppCompatActivity {
                 while (addrs.hasMoreElements()) {
                     InetAddress a = addrs.nextElement();
                     if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
-                        String ip = a.getHostAddress();
-                        if (ip != null && ip.startsWith("192.168.")
-                                || (ip != null && ip.startsWith("10."))
-                                || (ip != null && ip.startsWith("172."))) {
-                            int dot = ip.lastIndexOf('.');
-                            if (dot > 0) return ip.substring(0, dot + 1);
-                        }
+                        String p = prefixOf(a.getHostAddress());
+                        if (p == null) continue;
+                        if (p.startsWith("192.168.")) wifi.add(p);
+                        else if (p.startsWith("10.") || p.startsWith("172.")) otras.add(p);
                     }
                 }
             }
         } catch (Exception ignored) {
         }
-        return null;
+        prefixes.addAll(wifi);
+        prefixes.addAll(otras);
+        return new ArrayList<>(prefixes);
+    }
+
+    /** De "192.168.101.10" saca "192.168.101." */
+    private static String prefixOf(String ip) {
+        if (ip == null) return null;
+        int dot = ip.lastIndexOf('.');
+        if (dot <= 0) return null;
+        return ip.substring(0, dot + 1);
     }
 
     // ---------- Helpers de URL ----------

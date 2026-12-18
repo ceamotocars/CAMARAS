@@ -43,12 +43,10 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         ArrayList<String> options = new ArrayList<>();
-        // Ajustes para que vaya en tiempo real (menos retraso).
+        // Colchon medio: fluido y estable (como la app original).
         options.add("--rtsp-tcp");
-        options.add("--network-caching=150");
-        options.add("--live-caching=150");
-        options.add("--clock-jitter=0");
-        options.add("--clock-synchro=0");
+        options.add("--network-caching=400");
+        options.add("--live-caching=400");
         libVLC = new LibVLC(this, options);
 
         store = new CameraStore(this);

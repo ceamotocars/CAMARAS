@@ -65,8 +65,8 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         try {
             Media media = new Media(libVLC, Uri.parse(cam.url));
             media.setHWDecoderEnabled(true, false);
-            media.addOption(":network-caching=150");
-            media.addOption(":live-caching=150");
+            media.addOption(":network-caching=400");
+            media.addOption(":live-caching=400");
             media.addOption(":rtsp-tcp");
             holder.player.setMedia(media);
             media.release();

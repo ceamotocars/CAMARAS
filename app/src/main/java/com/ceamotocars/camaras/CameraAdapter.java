@@ -65,13 +65,19 @@ public class CameraAdapter extends RecyclerView.Adapter<CameraAdapter.Holder> {
         holder.retries = 0;
         holder.name.setText(cam.name);
 
-        try {
-            holder.player.detachViews();
-        } catch (Exception ignored) {
-        }
-        holder.player.attachViews(holder.videoLayout, null, false, false);
-        playMedia(holder);
-        scheduleWatchdog(holder);
+        final Holder h = holder;
+        // Esperamos un momento a que la pantalla de video este lista, y usamos
+        // TextureView (el ultimo "true"), que aguanta bien el ir y volver.
+        h.videoLayout.postDelayed(() -> {
+            if (!h.active) return;
+            try {
+                h.player.detachViews();
+            } catch (Exception ignored) {
+            }
+            h.player.attachViews(h.videoLayout, null, false, true);
+            playMedia(h);
+            scheduleWatchdog(h);
+        }, 300);
 
         holder.itemView.setOnClickListener(view -> {
             Intent i = new Intent(context, FullscreenActivity.class);
